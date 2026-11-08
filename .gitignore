@@ -40,3 +40,21 @@ coverage/
 .idea/
 *.swp
 *.log
+
+# Local monitoring history
+dashboard/data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+agent/data/
+
+# Additional database formats, journals, and local credentials
+*.sqlite3-journal
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.p12
+*.pfx
+*.tfstate.backup

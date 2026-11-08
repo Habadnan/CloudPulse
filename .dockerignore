@@ -1,0 +1,27 @@
+# Only the files explicitly copied by the Dockerfile belong in the context.
+**
+!backend/
+backend/**
+!backend/app.py
+!backend/models.py
+!backend/requirements.txt
+!backend/Dockerfile
+!cloudpulse/
+cloudpulse/**
+!cloudpulse/status.py
+!dashboard/
+dashboard/**
+!dashboard/storage.py
+!dashboard/index.html
+
+# Defense in depth: never send local data or credentials to the builder.
+**/data
+**/__pycache__
+**/tests
+**/*.sqlite*
+**/*.db*
+**/.env*
+**/*.pem
+**/*.key
+**/credentials.json
+**/service-account*.json
