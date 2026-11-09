@@ -1,148 +1,246 @@
 # CloudPulse
 
-A local network reliability monitoring application and cloud infrastructure portfolio project in progress. The local implementation now separates collection from the API:
+CloudPulse is a local network reliability monitoring application being developed
+into a cloud-managed portfolio project. The implemented path is:
 
 ```text
-Local Python agent → FastAPI → SQLite → Web dashboard
-                    ↑
-             durable upload queue
+Enrolled Python agents → authenticated FastAPI → SQLite → HTML/JavaScript dashboard
+          ↑                     ↑
+   durable SQLite outbox   live heartbeats
 ```
 
-The backend never pings or scans your network. A standalone agent on your Mac collects telemetry and discovered devices, queues them on disk, and uploads them over HTTP. FastAPI validates requests, records incidents, and serves the dashboard and read endpoints. Firestore, Cloud Run, agent authentication, and cloud automation remain planned; the existing HTML/CSS/JavaScript dashboard is retained; see [the project plan](CLOUDPULSE_PROJECT.md).
+Agents collect ping latency, packet loss, system resolver timing, and optional
+macOS LAN discovery. The API stores observations and incidents without probing
+the network itself. Multiple agents and locations are isolated by server-assigned
+identity. Firestore, Cloud Run, Terraform, cloud IAM, and CI/CD remain planned.
+This release still accepts only loopback HTTP addresses; it is not a public service.
 
-## Run locally
+## Local setup
 
-The pinned environment and Docker image are verified with Python 3.14; other Python versions have not been verified. Device discovery requires macOS; ping metrics support macOS and Linux. Install backend dependencies once from the repository root:
+Python 3.14 is verified. Discovery requires macOS; ping supports macOS/Linux.
+The backend dependencies are pinned in `backend/requirements.txt`. For a new environment:
 
 ```sh
-cd ~/Desktop/Projects/CloudPulse
 python3 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt
 ```
 
-In one terminal, start the API and dashboard:
+Create an operator credential once. The command refuses to overwrite an existing
+file and writes mode 0600. The entire `dashboard/data/` directory is ignored by Git.
 
 ```sh
-cd ~/Desktop/Projects/CloudPulse
-.venv/bin/python -m dashboard.server
+.venv/bin/python -m backend.manage init \
+  --operator-file dashboard/data/local.operator.json
 ```
 
-In a second terminal, start the agent:
+Start the API/dashboard in one terminal. Missing operator configuration fails
+startup; there is no unauthenticated fallback.
 
 ```sh
-cd ~/Desktop/Projects/CloudPulse
-.venv/bin/python -m agent.run
+CLOUDPULSE_OPERATOR_TOKEN_FILE="$PWD/dashboard/data/local.operator.json" \
+  .venv/bin/python -m dashboard.server
 ```
 
-Open [the dashboard](http://localhost:3000) or [interactive API documentation](http://localhost:3000/docs). Ctrl+C stops each process independently. The agent also handles SIGTERM: it stops scheduling work and waits for active workers to finish before releasing its outbox lock. A scan or upload in progress can delay exit; there is no forced shutdown timer. Already queued events need not upload before exit. SIGKILL, power failure, or a failed disk write can still lose an observation that has not committed to the outbox. The dashboard remains available when the agent stops, with stale measurements labeled. The agent continues collecting when the API stops and uploads queued events when it returns.
-
-The API launcher accepts `--port 3000` and `--db /path/to/history.sqlite3`. The agent accepts `--api-url http://127.0.0.1:3000 --location home --ping-host 1.1.1.1 --dns-host example.com --interval 30`, `--outbox /path/to/outbox.sqlite3`, and `--no-devices`. Run only one agent per local backend. Agent configuration selects the dashboard's active location and targets. The interval is a pause after each metric sample, not a strict sampling cadence.
-
-The original terminal-only command still works without installed packages:
+Create a short-lived invitation in another terminal:
 
 ```sh
-python3 agent/monitor.py --location home --interval 30
+.venv/bin/python -m backend.manage invite \
+  --operator-file dashboard/data/local.operator.json \
+  --api-url http://127.0.0.1:3000 --name home-mac --location home \
+  --output agent/data/home.enrollment.json
 ```
 
-It prints JSON only; use `agent.run` to upload to the dashboard.
+Exchange it for an agent credential and start that agent:
+
+```sh
+.venv/bin/python -m agent.enroll \
+  --api-url http://127.0.0.1:3000 \
+  --enrollment-file agent/data/home.enrollment.json \
+  --credentials agent/data/home.credentials.json
+
+.venv/bin/python -m agent.run \
+  --credentials agent/data/home.credentials.json \
+  --outbox agent/data/home-outbox.sqlite3
+```
+
+The last command performs normal network measurements and discovery. For a
+loopback-only demo, append `--ping-host 127.0.0.1 --dns-host localhost --no-devices`.
+Repeat invitation/enrollment with different filenames for each additional agent;
+each needs its own outbox. Location is assigned by the operator, not by telemetry.
+Using `--location` or `--api-url` on the agent only checks that the value matches
+its credential file. The optional `--interval` is a pause after collection, from
+1 to 86400 seconds, not a strict sampling cadence.
+
+Open [the dashboard](http://127.0.0.1:3000). Enter the `token` value from your
+private operator JSON file, then select an agent/location. The token remains in
+browser memory only: it is not stored in cookies, localStorage, or sessionStorage.
+Disconnect/reload clears it. The operator can view every enrolled agent; this is
+one operator managing several agents, not separate customer accounts or tenants.
+
+The API launcher accepts `--port` and `--db`. The original terminal-only
+`python3 agent/monitor.py` remains available without credentials or API uploads.
+
+## Identity and authorization
+
+- Operator, enrollment, and agent secrets are generated with 32 random bytes.
+- The backend stores SHA-256 hashes of agent/enrollment secrets, not the secrets.
+  The operator credential is read from a private file and compared by digest.
+- Enrollment is single-use and expires after ten minutes by default. The API
+  permits 30–3600 second lifetimes. Consumption and agent creation are atomic.
+- Agent tokens can upload telemetry/heartbeats, read their own state, and poll or
+  request their own scans. They cannot enroll/revoke agents or read another agent.
+- The operator manages enrollment/revocation and reads or requests scans for an
+  explicit `agent_id`. If exactly one agent exists, the query may be omitted.
+- All data endpoints require a bearer credential, including the legacy aliases.
+  Only static dashboard HTML, API schema/docs, `/healthz`, and the enrollment
+  exchange are publicly reachable. The exchange requires its one-use secret.
+- POST requests still require `X-CloudPulse: agent` or `dashboard`, and browser
+  origins must match. That header is a browser-request safeguard, not authentication.
+- Agent identity comes from the credential. A supplied location must match the
+  assigned location. History, incidents, deduplication, inventory, and commands
+  are scoped by identity, even when agents share UUIDs, IPs, or subnet names.
+- Revocation disables subsequent agent requests and is rechecked inside new
+  ingestion transactions. Historical data remains available to the operator.
+
+To revoke an agent, use its ID from `GET /api/v1/agents`:
+
+```sh
+.venv/bin/python -m backend.manage revoke \
+  --operator-file dashboard/data/local.operator.json \
+  --api-url http://127.0.0.1:3000 --agent-id AGENT_UUID
+```
+
+A lost enrollment response may consume the invitation without delivering the
+credential. Issue a new invitation and revoke the orphan identity; there is no
+secret-recovery endpoint. Agent-token rotation is not implemented yet. Reenrollment
+creates a new identity and must use a new outbox; pending events are not reassigned.
+Operator rotation currently requires a new private credential file and API restart.
 
 ## API
 
-| Method | Endpoint | Purpose |
+| Method | Endpoint | Authorization / behavior |
 | --- | --- | --- |
-| POST | `/api/v1/metrics` | Validated timestamped ping/DNS measurements |
-| POST | `/api/v1/devices` | Device discovery results or discovery errors |
-| GET | `/api/v1/history?window=1h` | Metrics in the last hour (`24h` also supported) |
-| GET | `/api/v1/incidents?window=24h` | Active and recently resolved incidents |
-| GET | `/api/v1/devices` | Saved device inventory and discovery state |
-| POST | `/api/v1/devices/scan` | Queue a scan for the local agent |
-| GET | `/api/v1/agent/commands` | Agent polls for queued scans |
-| GET | `/api/v1/health` | API health and recent upload status |
+| GET | `/healthz` | Public liveness; no inventory or agent state |
+| POST | `/api/v1/enrollments` | Operator; returns one-use invitation |
+| POST | `/api/v1/enroll` | Exchanges invitation for agent credentials |
+| GET | `/api/v1/agents` | Operator; metadata without secret hashes |
+| POST | `/api/v1/agents/{id}/revoke` | Operator; revokes future agent access |
+| POST | `/api/v1/metrics` | Agent; validated timestamped measurements |
+| POST | `/api/v1/devices` | Agent; validated inventory or discovery error |
+| POST | `/api/v1/heartbeat` | Agent; records live server receipt time |
+| GET | `/api/v1/agent/commands` | Agent; its pending scan only |
+| GET | `/api/v1/history?window=1h` | Agent's own data, or operator-selected `agent_id`; `24h` also supported |
+| GET | `/api/v1/incidents?window=24h` | Same data scope as history |
+| GET | `/api/v1/devices` | Scoped inventory and discovery status |
+| POST | `/api/v1/devices/scan` | Scoped durable scan request |
+| GET | `/api/v1/health` | Scoped heartbeat and measurement freshness |
 
-POST requests require `X-CloudPulse: agent` or `X-CloudPulse: dashboard`. This is a local browser-request safeguard, **not authentication**. This version supports a single trusted local agent, binds the launcher to loopback, and restricts allowed hostnames. Do not expose it publicly; authentication, HTTPS, and per-agent authorization must precede cloud deployment. The schema is generated from nested [FastAPI request models](https://fastapi.tiangolo.com/tutorial/body-nested-models/).
+Interactive schemas are at `/docs`. Send `Authorization: Bearer <credential>`
+with protected requests; never put credentials in query strings.
 
-## Persistence and retries
+## Heartbeats, offline collection, and shutdown
 
-Existing history stays in `dashboard/data/cloudpulse.sqlite3`; the schema is extended without deleting samples or incidents. Device inventories remain there too. The agent uses its own `agent/data/outbox.sqlite3`, without accessing the backend's database. Both data directories are ignored by Git and Docker builds.
+The agent sends a live heartbeat immediately and every 30 seconds from a separate
+worker. `agent_online` requires a non-revoked agent and a heartbeat received less
+than 90 seconds ago. Heartbeats are not queued: historical delivery must not imply
+current liveness. `metrics_fresh` independently checks the newest metric observation
+against `max(90, 2 * (interval + 20))` seconds. An online agent can have stale metrics.
 
-Each queued event has a stable UUID. Accepted events and deduplication IDs commit in one database transaction, so a retry after a lost response cannot duplicate samples or incidents. Retries back off from 1 to 30 seconds. Unsent events survive agent restarts. Invalid permanent HTTP 4xx responses are retained with an error in the outbox and logged; later events can proceed. Timeouts, HTTP 408/429, and server failures are retried. Historical samples use the agent's observation time rather than upload time. Keep the Mac's clock correct. Queues and history currently have no automatic retention limit; monitor disk use for long unattended runs.
+Each queued telemetry event has a stable UUID. Sample/incident writes and the
+agent-scoped deduplication key commit in one SQLite transaction. Retries back off
+from 1 to 30 seconds. Timeouts, 401/403, 408/429, and server failures retain pending
+events for retry. Other HTTP 4xx rejections are retained with an error and skipped
+so later events can proceed. Credential failures do not discard the queue.
 
-Manual scan requests persist until the agent uploads a result or discovery error. While the agent is stopped, the dashboard shows the request as queued. Device discovery and metrics use separate workers so discovery does not delay ping collection.
+Outboxes are bound to both agent ID and API URL. Starting with a different owner
+or URL fails before delivery. An existing nonempty Phase 1 outbox is refused because
+its records have no assigned identity; preserve it and choose a new outbox path.
+The backend preserves legacy tables/records but does not expose them under a newly
+enrolled agent. Automatic legacy ownership migration is deliberately absent.
 
-## Health semantics
+SIGINT/SIGTERM stop scheduling and wait for active workers to finish enqueueing.
+Discovery or an upload can delay shutdown. The outbox need not drain before exit.
+SIGKILL, power failure, and failed disk writes can lose an uncommitted observation.
+Queues, enrollment records, deduplication keys, and history have no retention limit.
 
-`GET /api/v1/health` reports `agent_online` from the last accepted upload and
-`metrics_fresh` from the newest metric observation time. Both use a grace period
-of `max(90, 2 * (interval + 20))` seconds, returned as `freshness_seconds`.
-Recent delivery of old queued telemetry proves contact, not fresh collection.
-Device uploads do not replace metric-selected configuration. After upgrading an
-existing database, `metrics_fresh` remains false until a metric is ingested;
-there is no new heartbeat protocol in this phase. Late device scans cannot
-replace newer inventory, but may still acknowledge their pending scan request.
+## Measurement and incident semantics
 
-## Network devices
+Ping latency above 100 ms, resolver timing above 250 ms, and packet loss produce
+degraded status; failed probes produce error status. Resolver timing includes the
+system resolver/cache/hosts path and is not an authoritative DNS-server benchmark.
+Combined checks exceeding 20 seconds are labeled interrupted after returning;
+individual subprocess deadlines provide cancellation.
 
-The agent discovers its directly attached private IPv4 network on startup and every two minutes after each scan. **Scan network** queues an earlier scan, normally picked up within five seconds while the agent and API are connected. Discovery uses bounded ping probes and the local ARP cache.
+Valid samples are retained, including late arrivals. Only observations strictly
+newer than the latest stored timestamp for that agent/monitor can change incident
+state. Equal timestamps keep the first observation's incident effect and latest
+value. Interrupted samples advance the watermark without opening/resolving
+incidents. Older samples do not reconstruct historical incidents, and previously
+corrupt incident rows are not automatically repaired. Keep agent clocks correct.
 
-Rows show hostname when available, IP, MAC, evidence, last detection, and last confirmed reply. A cached neighbor is not necessarily online. Missing devices remain **Not detected this scan**; that does not prove they are offline. Randomized MAC addresses can create multiple entries for one device.
+## Network discovery
 
-Discovery supports macOS Ethernet/Wi-Fi. It scans up to a /24; larger networks check cached neighbors and the router. VPN default interfaces are excluded. Sleeping, isolated, or IPv6-only devices may be absent. Router integration would provide a more complete inventory. Device history is grouped by subnet and router MAC when available.
+Discovery runs on startup and every two minutes after a scan. A manual request is
+normally polled within five seconds; it remains pending until that agent uploads
+a result/error. Metrics and discovery use separate workers.
 
-## History and incidents
+The macOS implementation checks the directly attached private IPv4 network, using
+bounded ping probes and ARP entries. It scans at most a /24; larger networks check
+cached neighbors and the router. VPN interfaces are excluded. Inventory distinguishes
+ping replies, cached neighbors, and devices not detected in the latest scan. Cache
+entries do not establish online status. Sleeping/isolated/IPv6-only devices can be
+missed. Actual LAN discovery remains unverified in this implementation session.
 
-Choose Last hour or Last 24 hours and export the selected history as JSON. Ping latency above 100 ms, DNS resolution above 250 ms, and packet loss produce degraded status. Failed probes produce error status. Checks whose combined elapsed time exceeds 20 seconds are marked interrupted after returning and excluded from the chart. Individual subprocess deadlines bound ping and resolver checks; the 20-second label is not a separate cancellation timer. These demonstration thresholds do not constitute a full network diagnosis.
+## Docker
 
-Repeated problems update one active incident. Every valid sample is stored, but only samples strictly newer than the latest stored timestamp for that monitor can change incident state. Equal timestamps keep the first sample’s incident effect and latest-display value; older arrivals do not reconstruct historical incidents. Interrupted samples advance this watermark without opening or resolving incidents. This conservative policy prevents late recovery from preceding incident creation. Existing incident rows are not repaired automatically. A valid recovery check resolves it; interrupted or missing measurements cannot establish recovery. Recovery timestamps mean the moment recovery was observed. The incident view includes active incidents and up to 100 recent incidents resolved in the selected window.
-
-## Docker backend
-
-The agent stays on the Mac so it can see your LAN; only the API/dashboard goes in Docker:
+Build and verify the current backend locally:
 
 ```sh
-docker build -f backend/Dockerfile -t cloudpulse-backend:local .
-docker run --rm --name cloudpulse-backend -p 127.0.0.1:3000:3000 -v cloudpulse-data:/data cloudpulse-backend:local
+docker build --pull=false -f backend/Dockerfile -t cloudpulse-backend:phase2-review .
+python3 scripts/smoke_docker.py cloudpulse-backend:phase2-review
 ```
 
-Stop the locally running API before using its port for Docker. The named volume keeps container history across restarts, but starts separately from the existing local database. The same agent command uploads to either backend. The container runs as a non-root user.
+The test creates private disposable credentials inside the container, uses a named
+temporary volume, publishes no ports, disables external networking, and checks
+non-root startup, exact image contents, enrollment, authorization, validation,
+deduplication, and restart persistence. It removes its container/volume and retains
+the image. No credential is baked into the image. Linux ARM64 is verified.
 
-## Tests
+For a persistent local container, initialize a dedicated credential volume once:
 
 ```sh
-.venv/bin/python -m unittest discover -s agent/tests -v
-.venv/bin/python -m unittest discover -s dashboard -v
-.venv/bin/python -m unittest discover -s backend/tests -v
+docker run --rm --network none -v cloudpulse-config:/config \
+  --entrypoint python cloudpulse-backend:phase2-review -c \
+  'import secrets; from cloudpulse.credentials import write_private; write_private("/config/operator.json", {"token":secrets.token_urlsafe(32)})'
+
+docker run --rm --name cloudpulse-backend \
+  -p 127.0.0.1:3000:3000 -v cloudpulse-data:/data \
+  -v cloudpulse-config:/config:ro \
+  -e CLOUDPULSE_OPERATOR_TOKEN_FILE=/config/operator.json \
+  cloudpulse-backend:phase2-review
 ```
 
-Tests cover parsers, deadlines, incident lifecycle, persistence, validation, device history, scan commands, and offline/ambiguous upload recovery without duplicate records.
+The credential and database volumes persist across container replacement. The
+initialization refuses to overwrite existing credentials. Obtain the operator
+secret privately from `/config/operator.json`; do not commit or publish it. This
+container example is local-only and is not a Cloud Run deployment.
 
-## Phase 1 verification and limitations
-
-The existing 18-test baseline passed before stabilization. Regression tests now
-cover late/equal timestamps, freshness, invalid telemetry, concurrent retries,
-transaction rollback, and graceful SIGINT/SIGTERM shutdown using synthetic probes.
-Tests use temporary databases; they do not scan the LAN or need cloud resources.
-
-For a real loopback telemetry and offline/restart recovery smoke test (no LAN
-scan, using temporary databases and an ephemeral local port):
+## Verification
 
 ```sh
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -B -m unittest discover -s agent/tests -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -B -m unittest discover -s dashboard -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -B -m unittest discover -s backend/tests -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -B scripts/smoke_local.py
 ```
 
-For an isolated Docker smoke test after building the current source:
+Tests use temporary databases and synthetic discovery; no cloud account is needed.
+The local process smoke test uses real loopback ping/resolution, CLI enrollment,
+heartbeats, offline queuing, and recovery after agent/API restart. Browser checks
+cover operator login, agent switching, scoped incidents, and clearing data on logout.
 
-```sh
-docker build -f backend/Dockerfile -t cloudpulse-backend:phase1-review .
-python3 scripts/smoke_docker.py cloudpulse-backend:phase1-review
-```
-
-The script creates uniquely named disposable Docker resources, publishes no
-ports, disables external networking, verifies non-root startup, API validation,
-duplicate ingestion and persistence across restart, then removes its container
-and volume. It retains the built image. This is local verification, not deployment.
-
-Known limits: actual LAN discovery remains unverified; no authentication,
-multiple-agent support, retention policy, cloud persistence, Terraform or CI/CD
-exists yet. The backend remains trusted-local-only. The test client currently
-emits a Starlette/HTTPX deprecation warning; changing that dependency is deferred.
-The project plan describes future scope, not completed deployment evidence.
+The existing Starlette/HTTPX test-client deprecation warning remains. There is no
+claim of public deployment, tenant/user-account isolation, token rotation, alert
+notifications, database retention, load/soak performance, or complete LAN inventory.
+Those require later implementation and verification. See `CLOUDPULSE_PROJECT.md`
+for the original aspirational plan, not a list of completed capabilities.

@@ -58,3 +58,8 @@ agent/data/
 *.p12
 *.pfx
 *.tfstate.backup
+
+# Local enrollment and operator/agent credentials
+*.credentials.json
+*.operator.json
+*.enrollment.json

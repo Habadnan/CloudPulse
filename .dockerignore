@@ -4,11 +4,13 @@
 backend/**
 !backend/app.py
 !backend/models.py
+!backend/registry.py
 !backend/requirements.txt
 !backend/Dockerfile
 !cloudpulse/
 cloudpulse/**
 !cloudpulse/status.py
+!cloudpulse/credentials.py
 !dashboard/
 dashboard/**
 !dashboard/storage.py

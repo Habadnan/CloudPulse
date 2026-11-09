@@ -4,7 +4,7 @@ import re
 from typing import Annotated, Literal
 from uuid import UUID
 from datetime import datetime, timezone
-from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, model_validator, AfterValidator
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, model_validator, AfterValidator, SecretStr
 
 Text = Annotated[str, Field(min_length=1, max_length=255)]
 Number = Annotated[float, Field(ge=0, allow_inf_nan=False)]
@@ -73,7 +73,7 @@ class DNS(Model):
 
 class Event(Model):
     event_id: UUID
-    location: Text = 'home'
+    location: Text | None = None
     ping_host: Text = '1.1.1.1'
     dns_host: Text = 'example.com'
     interval: Annotated[float, Field(ge=1, le=86400)] = 30
@@ -160,3 +160,13 @@ class Devices(Event):
         if (self.scan is None) == (self.error is None):
             raise ValueError('Provide a scan or a discovery error')
         return self
+
+
+class Enrollment(Model):
+    name: Text
+    location: Text
+    ttl_seconds: Annotated[int, Field(ge=30, le=3600)] = 600
+
+
+class EnrollmentExchange(Model):
+    enrollment_token: SecretStr = Field(min_length=32, max_length=512)

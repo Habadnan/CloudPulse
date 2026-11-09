@@ -7,6 +7,7 @@ from urllib.error import URLError
 from fastapi.testclient import TestClient
 from backend.app import create_app
 from agent.transport import Outbox
+from backend.tests.helpers import OPERATOR_TOKEN, enroll, headers
 
 
 def metric(latency=20):
@@ -20,7 +21,9 @@ class APITests(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.db = Path(self.temp.name) / 'api.sqlite3'
-        self.client = TestClient(create_app(self.db), headers={'X-CloudPulse': 'agent'})
+        app = create_app(self.db, operator_token=OPERATOR_TOKEN)
+        self.credentials = enroll(app)
+        self.client = TestClient(app, headers=headers(self.credentials))
         self.addCleanup(self.client.close)
 
     def test_ingestion_deduplication_restart_and_incidents(self):
@@ -29,7 +32,7 @@ class APITests(unittest.TestCase):
         self.assertTrue(self.client.post('/api/v1/metrics', json=event).json()['duplicate'])
         self.assertEqual(len(self.client.get('/api/v1/history').json()['samples']), 1)
         self.client.post('/api/v1/metrics', json=metric())
-        with TestClient(create_app(self.db)) as restarted:
+        with TestClient(create_app(self.db, operator_token=OPERATOR_TOKEN), headers=headers(self.credentials)) as restarted:
             self.assertEqual(len(restarted.get('/api/v1/history').json()['samples']), 2)
             self.assertIsNotNone(restarted.get('/api/v1/incidents').json()['incidents'][0]['resolved'])
 
@@ -50,7 +53,7 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/v1/devices', json=event).status_code, 200)
         self.assertIsNone(self.client.get('/api/v1/agent/commands').json()['scan_request'])
         self.assertEqual(self.client.get('/api/v1/devices').json()['scanned_at'], 100)
-        with TestClient(create_app(self.db)) as restarted:
+        with TestClient(create_app(self.db, operator_token=OPERATOR_TOKEN), headers=headers(self.credentials)) as restarted:
             self.assertEqual(restarted.get('/api/v1/devices').json()['network']['key'], 'local')
 
     def test_outbox_survives_failure_and_ambiguous_delivery(self):

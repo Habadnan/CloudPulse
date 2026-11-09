@@ -13,6 +13,7 @@ import unittest
 from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.tests.test_api import metric
+from backend.tests.helpers import OPERATOR_TOKEN, enroll, headers
 from dashboard.storage import Store
 
 
@@ -31,8 +32,9 @@ class RegressionTests(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'api.sqlite3'
-        self.app = create_app(self.path)
-        self.client = TestClient(self.app, headers={'X-CloudPulse': 'agent'})
+        self.app = create_app(self.path, operator_token=OPERATOR_TOKEN)
+        self.credentials = enroll(self.app)
+        self.client = TestClient(self.app, headers=headers(self.credentials))
         self.addCleanup(self.client.close)
         self.now = datetime.now(timezone.utc)
 
@@ -47,7 +49,7 @@ class RegressionTests(unittest.TestCase):
         self.post_metric(-60, 200)
         self.post_metric(-120)
         self.post_metric(-60)
-        with TestClient(create_app(self.path), headers={'X-CloudPulse': 'agent'}) as restarted:
+        with TestClient(create_app(self.path, operator_token=OPERATOR_TOKEN), headers=headers(self.credentials)) as restarted:
             incidents = restarted.get('/api/v1/incidents').json()['incidents']
             self.assertEqual(len(incidents), 1)
             self.assertIsNone(incidents[0]['resolved'])
@@ -70,6 +72,7 @@ class RegressionTests(unittest.TestCase):
     def test_interval_aware_health_and_separate_measurement_freshness(self):
         self.post_metric(0, interval=300)
         with patch('backend.app.time.time', return_value=self.now.timestamp()+100):
+            self.assertEqual(self.client.post('/api/v1/heartbeat').status_code, 200)
             health = self.client.get('/api/v1/health').json()
             self.assertTrue(health['agent_online'])
             self.assertTrue(health['metrics_fresh'])
@@ -78,22 +81,22 @@ class RegressionTests(unittest.TestCase):
             self.assertFalse(health['agent_online'])
             self.assertFalse(health['metrics_fresh'])
 
-    def test_old_upload_is_contact_but_not_fresh_measurement(self):
+    def test_old_upload_is_not_a_heartbeat_or_fresh_measurement(self):
         self.post_metric(-3600)
         health = self.client.get('/api/v1/health').json()
-        self.assertTrue(health['agent_online'])
+        self.assertFalse(health['agent_online'])
         self.assertFalse(health['metrics_fresh'])
 
     def test_late_metric_and_device_upload_do_not_overwrite_metric_configuration(self):
-        self.post_metric(0, interval=300, location='current')
-        self.post_metric(-60, interval=1, location='old')
+        self.post_metric(0, interval=300)
+        self.post_metric(-60, interval=1)
         event = scan_event()
-        event.update(interval=1, location='old')
+        event.update(interval=1)
         self.assertEqual(self.client.post('/api/v1/devices', json=event).status_code, 200)
         history = self.client.get('/api/v1/history').json()
-        self.assertEqual(history['location'], 'current')
+        self.assertEqual(history['location'], 'home')
         self.assertEqual(history['interval'], 300)
-        self.assertEqual(len(history['samples']), 1)
+        self.assertEqual(len(history['samples']), 2)
 
     def test_metric_semantics_rejected_without_writes(self):
         variants = [
@@ -140,7 +143,7 @@ class RegressionTests(unittest.TestCase):
     def test_concurrent_duplicates_insert_once(self):
         event=metric()
         def send(_):
-            with TestClient(self.app,headers={'X-CloudPulse':'agent'}) as client:
+            with TestClient(self.app,headers=headers(self.credentials)) as client:
                 response=client.post('/api/v1/metrics',json=event)
                 self.assertEqual(response.status_code,200)
                 return response.json()['duplicate']

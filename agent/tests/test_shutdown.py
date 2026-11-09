@@ -15,6 +15,9 @@ CHILD = '''
 import sys,time
 from unittest.mock import patch
 from agent import run
+from cloudpulse.credentials import write_private
+from uuid import uuid4
+import secrets
 
 def ping(host, **kwargs):
     print('PROBE_STARTED', flush=True)
@@ -26,9 +29,11 @@ def dns(host, **kwargs):
 
 with patch.object(run,'ping_check',ping), patch.object(run,'dns_check',dns), \\
      patch.object(run,'request',return_value={'scan_request':None}), \\
-     patch.object(run,'upload_loop',side_effect=lambda outbox,base,stop:stop.wait()), \
+     patch.object(run,'upload_loop',side_effect=lambda outbox,base,stop,sender:stop.wait()), \
      patch.object(run,'print',create=True):
-    sys.argv=['agent.run','--no-devices','--outbox',sys.argv[1],
+    credential_path=sys.argv[1]+'.credentials.json'
+    write_private(credential_path,dict(agent_id=str(uuid4()),token=secrets.token_urlsafe(32),location='home',api_url='http://127.0.0.1:3000'))
+    sys.argv=['agent.run','--credentials',credential_path,'--no-devices','--outbox',sys.argv[1],
               '--ping-host','127.0.0.1','--dns-host','localhost']
     run.main()
 '''
