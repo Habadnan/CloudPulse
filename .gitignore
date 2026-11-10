@@ -63,3 +63,6 @@ agent/data/
 *.credentials.json
 *.operator.json
 *.enrollment.json
+
+# Claude Code local overrides
+.claude/settings.local.json

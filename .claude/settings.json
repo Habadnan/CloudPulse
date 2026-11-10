@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git branch:*)",
+      "Bash(PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -B -m unittest:*)"
+    ],
+    "deny": [
+      "Read(./.env*)",
+      "Read(./**/*.credentials.json)",
+      "Read(./**/*.operator.json)",
+      "Read(./**/*.enrollment.json)",
+      "Read(./**/service-account*.json)",
+      "Bash(git push:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git stash:*)",
+      "Bash(git clean:*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pycheck.sh" }
+        ]
+      }
+    ]
+  }
+}
