@@ -5,7 +5,11 @@ backend/**
 !backend/app.py
 !backend/models.py
 !backend/registry.py
+!backend/settings.py
+!backend/firestore.py
+!backend/serve.py
 !backend/requirements.txt
+!backend/requirements-cloud.txt
 !backend/Dockerfile
 !cloudpulse/
 cloudpulse/**

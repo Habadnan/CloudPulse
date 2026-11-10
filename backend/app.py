@@ -11,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.models import Metrics, Devices, Enrollment, EnrollmentExchange
 from backend.registry import Registry, digest
+from backend.settings import Settings
 from cloudpulse.credentials import read_private
 from cloudpulse.status import classify
 from dashboard.storage import Store
@@ -19,6 +20,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def create_app(db_path=None, operator_token=None):
+    settings = Settings.from_environment()
+    if operator_token is None and settings.storage == 'firestore':
+        # Secret Manager injects a pinned secret version as an environment variable.
+        operator_token = os.environ.get('CLOUDPULSE_OPERATOR_TOKEN')
     if operator_token is None:
         filename = os.environ.get('CLOUDPULSE_OPERATOR_TOKEN_FILE')
         if not filename:
@@ -27,17 +32,24 @@ def create_app(db_path=None, operator_token=None):
     if not isinstance(operator_token, str) or len(operator_token) < 32:
         raise ValueError('Operator credential must contain at least 32 characters')
     operator_hash = digest(operator_token)
-    store = Store(db_path or os.environ.get('CLOUDPULSE_DB', ROOT / 'dashboard/data/cloudpulse.sqlite3'))
-    registry = Registry(store.path)
-    app = FastAPI(title='CloudPulse Local API', version='0.2.0')
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', 'testserver'])
+    if settings.storage == 'firestore':
+        if db_path is not None:
+            raise ValueError('db_path cannot be used with Firestore')
+        from backend.firestore import FirestoreStore, FirestoreRegistry, create_client
+        client = create_client(settings.project, settings.database)
+        store, registry = FirestoreStore(client), FirestoreRegistry(client)
+    else:
+        store = Store(db_path or os.environ.get('CLOUDPULSE_DB', ROOT / 'dashboard/data/cloudpulse.sqlite3'))
+        registry = Registry(store.path)
+    app = FastAPI(title='CloudPulse API', version='0.3.0')
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 
     @app.middleware('http')
     async def local_requests(request: Request, call_next):
         if request.method == 'POST':
             origin = request.headers.get('origin')
-            if request.headers.get('x-cloudpulse') not in ('agent', 'dashboard') or (origin and origin != str(request.base_url).rstrip('/')):
-                return JSONResponse({'detail': 'Local CloudPulse client required'}, status_code=403)
+            if request.headers.get('x-cloudpulse') not in ('agent', 'dashboard') or (origin and origin != (settings.origin or str(request.base_url).rstrip('/'))):
+                return JSONResponse({'detail': 'CloudPulse client and matching origin required'}, status_code=403)
         response = await call_next(request)
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'

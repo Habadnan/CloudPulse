@@ -7,7 +7,7 @@ import os
 import secrets
 import unittest
 from agent.transport import Outbox
-from cloudpulse.credentials import read_private, write_private, local_api_url
+from cloudpulse.credentials import read_private, write_private, validate_api_url
 
 
 class CredentialTests(unittest.TestCase):
@@ -25,10 +25,11 @@ class CredentialTests(unittest.TestCase):
             with self.assertRaises(OSError):read_private(link)
 
     def test_credentials_reject_nonlocal_destinations(self):
-        for value in ('http://example.com','https://example.com','http://localhost@evil.example',
+        for value in ('http://example.com','https://example.com/api','http://localhost@evil.example',
                       'http://localhost/api','http://localhost:bad'):
-            with self.subTest(url=value),self.assertRaises(ValueError):local_api_url(value)
-        self.assertEqual(local_api_url('http://127.0.0.1:3000/'),'http://127.0.0.1:3000')
+            with self.subTest(url=value),self.assertRaises(ValueError):validate_api_url(value)
+        self.assertEqual(validate_api_url('https://api.example.com/'), 'https://api.example.com')
+        self.assertEqual(validate_api_url('http://127.0.0.1:3000/'),'http://127.0.0.1:3000')
 
     def test_outbox_binding_prevents_identity_or_endpoint_reassignment(self):
         with TemporaryDirectory() as directory:

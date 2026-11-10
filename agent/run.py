@@ -9,7 +9,7 @@ import threading
 import time
 from uuid import uuid4
 from functools import partial
-from cloudpulse.credentials import read_agent, local_api_url
+from cloudpulse.credentials import read_agent, validate_api_url
 
 from agent.discovery import discover
 from agent.monitor import dns_check, ping_check, positive_float, target
@@ -57,7 +57,7 @@ def run_workers(workers, stop):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--api-url', type=local_api_url, help='Must match the enrolled API URL')
+    parser.add_argument('--api-url', type=validate_api_url, help='Must match the enrolled API URL')
     parser.add_argument('--credentials', type=Path, default=Path(__file__).parent / 'data/credentials.json')
     parser.add_argument('--location', help='Optional check against the operator-assigned location')
     parser.add_argument('--ping-host', type=target, default='1.1.1.1')

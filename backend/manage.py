@@ -5,7 +5,7 @@ from pathlib import Path
 import secrets
 from uuid import UUID
 from agent.transport import request
-from cloudpulse.credentials import local_api_url, private_destination, read_private, write_private
+from cloudpulse.credentials import validate_api_url, private_destination, read_private, write_private
 
 
 def main():
@@ -15,13 +15,13 @@ def main():
     init.add_argument('--operator-file', type=Path, required=True)
     enroll = actions.add_parser('invite')
     enroll.add_argument('--operator-file', type=Path, required=True)
-    enroll.add_argument('--api-url', type=local_api_url, default='http://127.0.0.1:3000')
+    enroll.add_argument('--api-url', type=validate_api_url, default='http://127.0.0.1:3000')
     enroll.add_argument('--name', required=True)
     enroll.add_argument('--location', required=True)
     enroll.add_argument('--output', type=Path, required=True)
     revoke = actions.add_parser('revoke')
     revoke.add_argument('--operator-file', type=Path, required=True)
-    revoke.add_argument('--api-url', type=local_api_url, default='http://127.0.0.1:3000')
+    revoke.add_argument('--api-url', type=validate_api_url, default='http://127.0.0.1:3000')
     revoke.add_argument('--agent-id', type=UUID, required=True)
     args = parser.parse_args()
     if args.command == 'init':

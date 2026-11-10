@@ -3,12 +3,12 @@ import argparse
 import json
 from pathlib import Path
 from agent.transport import request
-from cloudpulse.credentials import local_api_url, private_destination, read_private
+from cloudpulse.credentials import validate_api_url, private_destination, read_private
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--api-url', type=local_api_url, default='http://127.0.0.1:3000')
+    parser.add_argument('--api-url', type=validate_api_url, default='http://127.0.0.1:3000')
     parser.add_argument('--enrollment-file', type=Path, required=True)
     parser.add_argument('--credentials', type=Path, required=True)
     args = parser.parse_args()

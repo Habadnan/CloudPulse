@@ -1,0 +1,50 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "networks",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "state",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "monitors",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "events",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "commands",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "credentials",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "enrollments",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "agents",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "samples",
+      "fieldPath": "payload",
+      "indexes": []
+    }
+  ]
+}

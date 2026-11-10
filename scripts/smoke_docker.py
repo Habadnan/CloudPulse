@@ -1,6 +1,6 @@
 """Verify an already-built image using disposable, network-isolated Docker resources.
 
-Run: python3 scripts/smoke_docker.py cloudpulse-backend:phase2-review
+Run: python3 scripts/smoke_docker.py cloudpulse-backend:dev
 No ports or host directories are exposed. Only this script's unique resources
 are removed. The image is retained for review.
 """
@@ -35,7 +35,7 @@ def request(path,body=None,headers=None):
         return exc.code,exc.read()
 
 assert os.getuid()!=0
-expected={'backend/app.py','backend/models.py','backend/registry.py','backend/requirements.txt',
+expected={'backend/settings.py','backend/firestore.py','backend/serve.py','backend/app.py','backend/models.py','backend/registry.py','backend/requirements.txt','backend/requirements-cloud.txt',
           'cloudpulse/status.py','cloudpulse/credentials.py','dashboard/storage.py','dashboard/index.html'}
 actual={str(p.relative_to('/app')) for p in Path('/app').rglob('*') if p.is_file()}
 assert actual==expected,('Unexpected image contents',actual-expected)
@@ -71,7 +71,7 @@ print(json.dumps({'mode':sys.argv[1],'samples':len(history['samples']),'uid':os.
 
 
 def main():
-    image=sys.argv[1] if len(sys.argv)>1 else 'cloudpulse-backend:phase2-review'
+    image=sys.argv[1] if len(sys.argv)>1 else 'cloudpulse-backend:dev'
     suffix=uuid4().hex[:12]
     name='cloudpulse-phase2-'+suffix
     volume=name+'-data'

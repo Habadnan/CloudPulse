@@ -7,11 +7,12 @@ import stat
 from urllib.parse import urlsplit
 
 
-def local_api_url(value):
+def validate_api_url(value):
     url = urlsplit(value)
-    if (url.scheme != 'http' or url.hostname not in ('127.0.0.1', 'localhost') or
+    if (url.scheme not in ('http', 'https') or not url.hostname or
+            (url.scheme == 'http' and url.hostname not in ('127.0.0.1', 'localhost')) or
             url.username or url.password or url.query or url.fragment or url.path not in ('', '/')):
-        raise ValueError('Phase 2 requires an http://localhost or http://127.0.0.1 API URL')
+        raise ValueError('API URL requires HTTPS, except loopback HTTP for development')
     _ = url.port  # Validate malformed ports before making a request.
     return value.rstrip('/')
 
@@ -57,5 +58,5 @@ def read_agent(path):
         raise ValueError('Invalid agent credential')
     if not isinstance(value['location'], str) or not value['location']:
         raise ValueError('Invalid assigned location')
-    value['api_url'] = local_api_url(value['api_url'])
+    value['api_url'] = validate_api_url(value['api_url'])
     return value

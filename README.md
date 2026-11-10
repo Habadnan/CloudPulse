@@ -12,8 +12,10 @@ Enrolled Python agents → authenticated FastAPI → SQLite → HTML/JavaScript 
 Agents collect ping latency, packet loss, system resolver timing, and optional
 macOS LAN discovery. The API stores observations and incidents without probing
 the network itself. Multiple agents and locations are isolated by server-assigned
-identity. Firestore, Cloud Run, Terraform, cloud IAM, and CI/CD remain planned.
-This release still accepts only loopback HTTP addresses; it is not a public service.
+identity. Phase 3 adds a Firestore adapter and Cloud Run runtime configuration; these are not deployed. See [Phase 3 implementation and deployment gates](docs/phase3-cloud.md). Terraform, cloud IAM, and CI/CD remain planned.
+Agents and CLIs accept `https://` API URLs for any host, but plain `http://` only for loopback. An agent sends
+its bearer token to the configured URL, so enroll only against a server you control. Nothing is deployed, and
+this release is not a hardened public service.
 
 ## Local setup
 
@@ -196,8 +198,8 @@ missed. Actual LAN discovery remains unverified in this implementation session.
 Build and verify the current backend locally:
 
 ```sh
-docker build --pull=false -f backend/Dockerfile -t cloudpulse-backend:phase2-review .
-python3 scripts/smoke_docker.py cloudpulse-backend:phase2-review
+docker build --pull=false -f backend/Dockerfile -t cloudpulse-backend:dev .
+python3 scripts/smoke_docker.py cloudpulse-backend:dev
 ```
 
 The test creates private disposable credentials inside the container, uses a named
@@ -210,14 +212,14 @@ For a persistent local container, initialize a dedicated credential volume once:
 
 ```sh
 docker run --rm --network none -v cloudpulse-config:/config \
-  --entrypoint python cloudpulse-backend:phase2-review -c \
+  --entrypoint python cloudpulse-backend:dev -c \
   'import secrets; from cloudpulse.credentials import write_private; write_private("/config/operator.json", {"token":secrets.token_urlsafe(32)})'
 
 docker run --rm --name cloudpulse-backend \
   -p 127.0.0.1:3000:3000 -v cloudpulse-data:/data \
   -v cloudpulse-config:/config:ro \
   -e CLOUDPULSE_OPERATOR_TOKEN_FILE=/config/operator.json \
-  cloudpulse-backend:phase2-review
+  cloudpulse-backend:dev
 ```
 
 The credential and database volumes persist across container replacement. The
